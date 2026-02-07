@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Calculateur de portion (repas partagé)</title>
+  <meta name="description" content="Calcule instantanément les grammes à servir en fonction de tes calories cibles, quand tu cuisines pour plusieurs." />
+  <style>
+    :root { color-scheme: light dark; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 0; }
+    .wrap { max-width: 780px; margin: 0 auto; padding: 16px; }
+    header { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+    h1 { font-size: 1.2rem; margin: 0; }
+    .sub { opacity: 0.8; font-size: 0.95rem; margin: 6px 0 0; }
+    .pill { display: inline-block; padding: 2px 8px; border: 1px solid rgba(127,127,127,.35); border-radius: 999px; font-size: 0.8rem; }
+    .card { border: 1px solid rgba(127,127,127,.35); border-radius: 14px; padding: 14px; margin-top: 14px; }
+    .grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    @media (min-width: 640px){ .grid { grid-template-columns: 1fr 1fr; } }
+    label { display: block; font-size: 0.92rem; margin-bottom: 6px; opacity: 0.9; }
+    input, select, button, textarea {
+      width: 100%; box-sizing: border-box; padding: 12px 12px;
+      border-radius: 12px; border: 1px solid rgba(127,127,127,.35);
+      font-size: 1rem; background: transparent;
+    }
+    textarea { min-height: 140px; resize: vertical; }
+    input:focus, select:focus, textarea:focus { outline: 2px solid rgba(127,127,127,.55); outline-offset: 1px; }
+    .btns { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 12px; }
+    @media (min-width: 640px){ .btns { grid-template-columns: 1fr 1fr 1fr; } }
+    button { cursor: pointer; }
+    .primary { border: 1px solid rgba(127,127,127,.65); font-weight: 700; }
+    .muted { opacity: .85; }
+    .hint { font-size: 0.9rem; opacity: 0.8; margin-top: 10px; line-height: 1.35; }
+    .err { margin-top: 10px; color: #b00020; }
+    .ok  { margin-top: 10px; color: #0a7a2f; }
+    footer { margin-top: 14px; font-size: 0.85rem; opacity: 0.75; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Calculateur de portion (repas partagé)</h1>
+      <span class="pill">offline</span>
+      <p class="sub">Entre tes données → clique “Calculer” → lis le résultat.</p>
+    </header>
+
+    <div class="card">
+      <div class="grid">
+        <div>
+          <label for="totalKcal">Calories totales du plat (kcal)</label>
+          <input id="totalKcal" inputmode="decimal" placeholder="ex : 2000" />
+        </div>
+        <div>
+          <label for="targetKcal">Tes calories cible (kcal)</label>
+          <input id="targetKcal" inputmode="decimal" placeholder="ex : 1000" />
+        </div>
+        <div>
+          <label for="totalGrams">Poids total du plat (g)</label>
+          <input id="totalGrams" inputmode="decimal" placeholder="ex : 820" />
+        </div>
+        <div>
+          <label for="rounding">Arrondi “pratique”</label>
+          <select id="rounding">
+            <option value="1">Aucun (1 g)</option>
+            <option value="5" selected>Par 5 g</option>
+            <option value="10">Par 10 g</option>
+            <option value="25">Par 25 g</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="btns">
+        <button class="primary" id="calcBtn" type="button">Calculer</button>
+        <button id="copyBtn" type="button" class="muted">Copier</button>
+        <button id="resetBtn" type="button" class="muted">Réinitialiser</button>
+      </div>
+
+      <div id="msg"></div>
+
+      <div style="margin-top:12px;">
+        <label for="results">Résultats</label>
+        <textarea id="results" readonly placeholder="Le résultat s’affichera ici après avoir cliqué sur “Calculer”."></textarea>
+      </div>
+
+      <div class="hint">
+        Formule : ratio = cible_kcal / total_kcal ; grammes = ratio × poids_total. <br/>
+        L’arrondi “pratique” sert à viser un chiffre simple sur la balance.
+      </div>
+    </div>
+
+    <footer>
+      Ce calculateur applique uniquement des mathématiques sur tes entrées.
+    </footer>
+  </div>
+
+  <script>
+    "use strict";
+
+    const $ = (id) => document.getElementById(id);
+
+    function parseNum(raw) {
+      if (raw == null) return NaN;
+      const s = String(raw).trim().replace(",", ".");
+      if (s === "") return NaN;
+      const n = Number(s);
+      return Number.isFinite(n) ? n : NaN;
+    }
+
+    function roundToStep(value, step) {
+      if (!Number.isFinite(value) || !Number.isFinite(step) || step <= 0) return value;
+      return Math.round(value / step) * step;
+    }
+
+    function fmt(n, digits = 0) {
+      if (!Number.isFinite(n)) return "—";
+      return n.toLocaleString("fr-BE", { maximumFractionDigits: digits, minimumFractionDigits: digits });
+    }
+
+    function setMsg(text, kind) {
+      const el = $("msg");
+      el.className = "";
+      if (!text) { el.textContent = ""; return; }
+      el.textContent = text;
+      el.className = kind === "ok" ? "ok" : "err";
+    }
+
+    function compute() {
+      const totalKcal = parseNum($("totalKcal").value);
+      const targetKcal = parseNum($("targetKcal").value);
+      const totalGrams = parseNum($("totalGrams").value);
+      const step = parseNum($("rounding").value);
+
+      if (!Number.isFinite(totalKcal) || totalKcal <= 0) {
+        return { error: "Entre des calories totales valides (> 0)." };
+      }
+      if (!Number.isFinite(targetKcal) || targetKcal <= 0) {
+        return { error: "Entre des calories cible valides (> 0)." };
+      }
+      if (!Number.isFinite(totalGrams) || totalGrams <= 0) {
+        return { error: "Entre un poids total valide (> 0)." };
+      }
+      if (targetKcal > totalKcal) {
+        return { error: "Tes calories cible dépassent les calories totales du plat." };
+      }
+
+      const ratio = targetKcal / totalKcal;  // 0..1
+      const pct = ratio * 100;
+      const gramsExact = ratio * totalGrams;
+      const gramsRounded = roundToStep(gramsExact, step);
+
+      return { totalKcal, targetKcal, totalGrams, step, ratio, pct, gramsExact, gramsRounded };
+    }
+
+    function renderToResults(res) {
+      if (res.error) {
+        setMsg(res.error, "err");
+        $("results").value = "";
+        return;
+      }
+
+      const text =
+        `✅ Portion calculée\n\n` +
+        `Données\n` +
+        `- Calories totales du plat : ${fmt(res.totalKcal, 0)} kcal\n` +
+        `- Tes calories cible       : ${fmt(res.targetKcal, 0)} kcal\n` +
+        `- Poids total du plat      : ${fmt(res.totalGrams, 0)} g\n\n` +
+        `Résultats\n` +
+        `- Pourcentage à servir     : ${fmt(res.pct, 1)} %\n` +
+        `- Grammes exacts           : ${fmt(res.gramsExact, 1)} g\n` +
+        `- Grammes arrondis (${fmt(res.step,0)} g)   : ${fmt(res.gramsRounded, 0)} g\n`;
+
+      $("results").value = text;
+      setMsg("OK. Résultat affiché dans “Résultats”.", "ok");
+    }
+
+    $("calcBtn").addEventListener("click", () => {
+      const res = compute();
+      renderToResults(res);
+    });
+
+    $("resetBtn").addEventListener("click", () => {
+      $("totalKcal").value = "";
+      $("targetKcal").value = "";
+      $("totalGrams").value = "";
+      $("rounding").value = "5";
+      $("results").value = "";
+      setMsg("", "ok");
+      $("totalKcal").focus();
+    });
+
+    $("copyBtn").addEventListener("click", async () => {
+      const txt = $("results").value.trim();
+      if (!txt) {
+        setMsg("Rien à copier : clique d’abord sur “Calculer”.", "err");
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(txt);
+        setMsg("Résultat copié dans le presse-papiers.", "ok");
+      } catch {
+        window.prompt("Copie manuellement :", txt);
+      }
+    });
+  </script>
+</body>
+</html>
